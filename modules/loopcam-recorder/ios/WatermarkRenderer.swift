@@ -26,7 +26,25 @@ final class WatermarkRenderer {
   private var cachedChrome: (mask: CIImage, border: CIImage)?
 
   private init() {
-    context = CIContext(options: [.useSoftwareRenderer: false])
+    // Colour management off. Core Image otherwise converts every frame into a
+    // working colour space on the way in and back out again — two full-frame
+    // passes per frame, thirty times a second, for the whole drive, in the
+    // service of colorimetric accuracy that a white-on-charcoal plate
+    // composited over untouched camera pixels does not need. With
+    // `workingColorSpace` null the source passes through unconverted, which is
+    // also the only way the composite is guaranteed not to shift the road's
+    // colours at all — a dashcam frame should come out of this the same as it
+    // went in, except for the corner the stamp is in.
+    //
+    // Intermediates are not cached because nothing is ever re-rendered: each
+    // frame is composited once and discarded, so the cache is pure allocation
+    // on a path that must not allocate.
+    context = CIContext(options: [
+      .useSoftwareRenderer: false,
+      .workingColorSpace: NSNull(),
+      .cacheIntermediates: false,
+      .highQualityDownsample: false,
+    ])
     formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = WatermarkStyle.pattern
