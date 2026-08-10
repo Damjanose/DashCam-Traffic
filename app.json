@@ -9,7 +9,6 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.damjano.dashcam",
-      "buildNumber": "1",
       "appleTeamId": "R72R8C56GK",
       "config": {
         "usesNonExemptEncryption": false
@@ -45,15 +44,15 @@
           }
         ],
         "NSPrivacyCollectedDataTypes": [
-        {
-          "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePreciseLocation",
-          "NSPrivacyCollectedDataTypeLinked": false,
-          "NSPrivacyCollectedDataTypeTracking": false,
-          "NSPrivacyCollectedDataTypePurposes": [
-            "NSPrivacyCollectedDataTypePurposeAppFunctionality"
-          ]
-        }
-      ],
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePreciseLocation",
+            "NSPrivacyCollectedDataTypeLinked": false,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          }
+        ],
         "NSPrivacyTracking": false
       }
     },
@@ -122,6 +121,28 @@
           "resizeMode": "contain"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "bundleIdentifier": "com.damjano.dashcam.widget",
+                  "targetName": "LoopCamWidget"
+                }
+              ]
+            }
+          }
+        },
+        "projectId": "76ff3d13-4d76-4534-9adc-321130bfb578"
+      },
+      "expo-navigation-bar": {
+        "style": "light",
+        "hidden": true
+      }
+    },
+    "owner": "damjanoda"
   }
 }

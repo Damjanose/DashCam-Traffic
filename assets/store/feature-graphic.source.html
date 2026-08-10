@@ -1,0 +1,168 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:1024px; height:500px; overflow:hidden; background:#000; }
+  .stage {
+    position:relative; width:1024px; height:500px; overflow:hidden;
+    background:
+      radial-gradient(120% 90% at 50% 118%, rgba(255,150,40,0.30) 0%, rgba(255,110,30,0.10) 28%, rgba(0,0,0,0) 58%),
+      linear-gradient(180deg, #060B18 0%, #0C1429 42%, #101C3A 68%, #0A1024 100%);
+    font-family: "SF Pro Display","Helvetica Neue",Helvetica,Arial,sans-serif;
+  }
+
+  /* horizon glow */
+  .horizon {
+    position:absolute; left:0; right:0; top:236px; height:120px;
+    background: linear-gradient(180deg, rgba(255,255,255,0) 0%, rgba(255,163,72,0.22) 45%, rgba(255,120,40,0.05) 100%);
+    filter: blur(18px);
+  }
+
+  /* skyline */
+  .skyline { position:absolute; left:0; right:0; bottom:196px; height:120px; opacity:.55; }
+
+  /* road */
+  .road { position:absolute; left:0; right:0; bottom:0; height:230px; overflow:hidden; }
+
+  /* speed streaks */
+  .streak { position:absolute; height:2px; border-radius:2px; filter:blur(1.2px); }
+
+  /* vignette + grain */
+  .vignette {
+    position:absolute; inset:0;
+    background: radial-gradient(75% 110% at 50% 45%, rgba(0,0,0,0) 40%, rgba(0,0,0,0.55) 100%);
+  }
+
+  /* content */
+  .content { position:absolute; inset:0; display:flex; align-items:center; }
+
+  .left { padding-left:74px; width:600px; }
+
+  .rec {
+    display:inline-flex; align-items:center; gap:9px;
+    padding:7px 15px 7px 12px; border-radius:999px;
+    background:rgba(255,255,255,0.07);
+    border:1px solid rgba(255,255,255,0.16);
+    backdrop-filter: blur(4px);
+    margin-bottom:22px;
+  }
+  .dot { width:11px; height:11px; border-radius:50%; background:#FF3B30; box-shadow:0 0 12px rgba(255,59,48,.95); }
+  .rec span { color:#EAF0FF; font-size:15px; font-weight:700; letter-spacing:.22em; }
+
+  h1 {
+    color:#fff; font-size:88px; line-height:.94; font-weight:800;
+    letter-spacing:-0.5px;
+    text-shadow: 0 4px 30px rgba(0,0,0,.65);
+  }
+  .traffic {
+    margin-top:12px; display:flex; align-items:center; gap:16px;
+  }
+  .traffic .rule { height:3px; width:44px; background:#FF9F2E; border-radius:3px; box-shadow:0 0 14px rgba(255,159,46,.6); }
+  .traffic b {
+    color:#FF9F2E; font-size:38px; font-weight:800; letter-spacing:.30em;
+    text-shadow:0 0 26px rgba(255,159,46,.35);
+  }
+
+  .tag {
+    margin-top:26px; color:#AFC0E0; font-size:22px; font-weight:500; letter-spacing:.01em;
+    max-width:470px; line-height:1.35;
+  }
+
+  .pills { margin-top:26px; display:flex; gap:10px; }
+  .pill {
+    color:#CBD8F2; font-size:14px; font-weight:600; letter-spacing:.06em;
+    padding:8px 14px; border-radius:999px;
+    background:rgba(255,255,255,0.055); border:1px solid rgba(255,255,255,0.12);
+  }
+
+  .right { position:absolute; right:56px; top:50%; transform:translateY(-50%); }
+  .iconwrap { position:relative; width:296px; height:296px; }
+  .glow {
+    position:absolute; inset:-46px; border-radius:50%;
+    background: radial-gradient(circle at 50% 50%, rgba(90,150,255,0.34) 0%, rgba(255,140,40,0.14) 45%, rgba(0,0,0,0) 70%);
+    filter: blur(12px);
+  }
+  .iconwrap img {
+    position:relative; width:296px; height:296px; border-radius:66px; display:block;
+    box-shadow: 0 26px 60px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.10) inset;
+  }
+</style></head>
+<body>
+<div class="stage">
+  <div class="horizon"></div>
+
+  <svg class="skyline" viewBox="0 0 1024 120" preserveAspectRatio="none">
+    <defs><linearGradient id="sk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0A1226"/>
+      <stop offset="100%" stop-color="#060B18"/>
+    </linearGradient></defs>
+    <path fill="url(#sk)" d="M0,120 L0,74 L38,74 L38,52 L74,52 L74,86 L104,86 L104,40 L118,26 L132,40 L132,88 L168,88 L168,62 L206,62 L206,34 L232,34 L232,80 L268,80 L268,58 L300,58 L300,92 L340,92 L340,46 L372,46 L372,70 L406,70 L406,30 L424,18 L442,30 L442,84 L486,84 L486,60 L520,60 L520,90 L566,90 L566,48 L598,48 L598,76 L640,76 L640,36 L662,36 L662,66 L700,66 L700,88 L742,88 L742,44 L768,28 L792,44 L792,82 L830,82 L830,56 L868,56 L868,90 L906,90 L906,50 L938,50 L938,74 L980,74 L980,62 L1024,62 L1024,120 Z"/>
+  </svg>
+
+  <div class="road">
+    <svg width="1024" height="230" viewBox="0 0 1024 230">
+      <defs>
+        <linearGradient id="asph" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#16203C"/>
+          <stop offset="55%" stop-color="#0E1730"/>
+          <stop offset="100%" stop-color="#080D1C"/>
+        </linearGradient>
+        <linearGradient id="lane" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="rgba(255,255,255,0)"/>
+          <stop offset="100%" stop-color="rgba(255,255,255,0.85)"/>
+        </linearGradient>
+        <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="rgba(255,170,60,0)"/>
+          <stop offset="100%" stop-color="rgba(255,170,60,0.55)"/>
+        </linearGradient>
+      </defs>
+      <!-- asphalt -->
+      <path d="M400,0 L624,0 L1180,230 L-156,230 Z" fill="url(#asph)"/>
+      <!-- outer edge lines -->
+      <path d="M403,0 L397,0 L-150,230 L-96,230 Z" fill="url(#edge)" opacity=".7"/>
+      <path d="M621,0 L627,0 L1174,230 L1120,230 Z" fill="url(#edge)" opacity=".7"/>
+      <!-- solid side lanes -->
+      <path d="M470,0 L474,0 L300,230 L262,230 Z" fill="url(#lane)" opacity=".35"/>
+      <path d="M550,0 L554,0 L762,230 L724,230 Z" fill="url(#lane)" opacity=".35"/>
+      <!-- center dashes -->
+      <g fill="url(#lane)" opacity=".95">
+        <path d="M510,4 L514,4 L515,20 L509,20 Z"/>
+        <path d="M508,34 L516,34 L518,60 L506,60 Z"/>
+        <path d="M505,80 L519,80 L523,116 L501,116 Z"/>
+        <path d="M499,142 L525,142 L532,190 L492,190 Z"/>
+        <path d="M488,208 L536,208 L544,230 L480,230 Z"/>
+      </g>
+      <!-- wet sheen -->
+      <ellipse cx="512" cy="20" rx="240" ry="30" fill="rgba(255,170,80,0.18)" filter="blur(14px)"/>
+    </svg>
+  </div>
+
+  <!-- motion streaks -->
+  <div class="streak" style="left:0px;   top:300px; width:150px; background:linear-gradient(90deg,rgba(255,60,60,0) 0%,rgba(255,80,60,.55) 100%);"></div>
+  <div class="streak" style="left:24px;  top:318px; width:96px;  background:linear-gradient(90deg,rgba(255,60,60,0) 0%,rgba(255,120,60,.35) 100%);"></div>
+  <div class="streak" style="right:0px;  top:292px; width:170px; background:linear-gradient(270deg,rgba(120,180,255,0) 0%,rgba(140,190,255,.45) 100%);"></div>
+  <div class="streak" style="right:30px; top:312px; width:110px; background:linear-gradient(270deg,rgba(120,180,255,0) 0%,rgba(140,190,255,.28) 100%);"></div>
+
+  <div class="vignette"></div>
+
+  <div class="content">
+    <div class="left">
+      <div class="rec"><i class="dot"></i><span>REC</span></div>
+      <h1>DASHCAM</h1>
+      <div class="traffic"><i class="rule"></i><b>TRAFFIC</b></div>
+      <div class="tag">Always-on loop recording. Save the last few minutes the moment it matters.</div>
+      <div class="pills">
+        <div class="pill">LOOP BUFFER</div>
+        <div class="pill">SPEED &amp; GPS STAMP</div>
+        <div class="pill">1-TAP SAVE</div>
+      </div>
+    </div>
+    <div class="right">
+      <div class="iconwrap">
+        <div class="glow"></div>
+        <img src="ICON_DATA_URI">
+      </div>
+    </div>
+  </div>
+</div>
+</body></html>

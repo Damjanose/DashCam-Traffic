@@ -28,7 +28,6 @@
     "production": {
       "ios": {
         "appleId": "damjanoda@gmail.com",
-        "ascAppId": "REPLACE_WITH_APP_STORE_CONNECT_APP_ID",
         "appleTeamId": "R72R8C56GK"
       },
       "android": {
