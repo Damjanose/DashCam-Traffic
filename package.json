@@ -6,6 +6,7 @@
   "dependencies": {
     "@bacons/apple-targets": "^5.0.0",
     "expo": "~57.0.10",
+    "expo-brightness": "~57.0.1",
     "expo-build-properties": "~57.0.8",
     "expo-navigation-bar": "~57.0.2",
     "expo-sharing": "~57.0.8",
