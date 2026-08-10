@@ -1,4 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
 import {
   Pressable,
   SafeAreaView,
@@ -16,6 +17,7 @@ import {
 export const STATUS_BAR_INSET = RNStatusBar.currentHeight ?? 0;
 
 import { LoopcamRecorderView } from '../../modules/loopcam-recorder';
+import { useDrivingDim } from '../hooks/useDrivingDim';
 import { useRecorder } from '../hooks/useRecorder';
 import { colors, legend, mono, radius } from '../theme';
 
@@ -56,20 +58,72 @@ export default function RecorderScreen({
     play,
     stop,
     save,
+    config,
+    setReadoutsVisible,
   } =
     useRecorder();
 
+  /**
+   * Driving mode. The screen is the most expensive thing in a recording session
+   * by some margin — more than the camera, the encoder and the GPS combined —
+   * and after the phone is seated in its bracket nobody looks at it again until
+   * something has happened.
+   */
+  const { dimmed, wake } = useDrivingDim(isRecording, config.screenDimAfterSec);
+
+  // A blacked-out screen has no readouts to keep current, so the extrapolation
+  // ticker can stop with it. Fed back rather than passed in because the dim is
+  // derived from `isRecording`, which comes out of the hook being told — the
+  // two cannot both be arguments to each other.
+  useEffect(() => {
+    setReadoutsVisible(!dimmed);
+  }, [dimmed, setReadoutsVisible]);
+
   return (
-    <View style={styles.root}>
-      <StatusBar style="light" />
+    // Every touch on the screen wakes it, including ones that land on a
+    // control: the responder is *declined* (`false`), so this sees the gesture
+    // on the way down and then lets the shutter or the Save button have it.
+    // Waking from the controls' own handlers instead would have put the wake
+    // behind the very buttons a driver reaches for first.
+    <View
+      style={styles.root}
+      onStartShouldSetResponderCapture={() => {
+        wake();
+        return false;
+      }}>
+      <StatusBar style="light" hidden={dimmed} />
+      {/* Unmounted rather than covered while dimmed. The preview is a live
+          camera stream: on Android dropping the view releases the surface
+          provider so CameraX stops feeding it, and on iOS it tears down the
+          preview layer. Left mounted behind an opaque rectangle it would go on
+          costing GPU and bandwidth for pixels behind a black view — which is
+          most of what this mode exists to avoid. The recording's own use case
+          is untouched either way; the view has never owned it (§3.1). */}
       {/* Fit, not fill. The app records 16:9 and phones are taller than that,
           so filling the screen crops roughly a tenth off each side of the
           picture — including the corner the front camera's inset lives in,
           which came out jammed against the edge and half cut off. Letterboxed,
           the viewfinder is the frame the file will have, which is the whole
           point of framing a shot before a crash rather than after. */}
-      <LoopcamRecorderView style={StyleSheet.absoluteFill} resizeMode="contain" />
+      {!dimmed && (
+        <LoopcamRecorderView style={StyleSheet.absoluteFill} resizeMode="contain" />
+      )}
 
+      {dimmed && (
+        <View
+          accessibilityRole="button"
+          accessibilityLabel="Screen dimmed to save battery. Recording is still running — tap anywhere to wake."
+          style={styles.blackout}>
+          {/* One dim dot, so a black screen is distinguishable from a phone
+              that has died — the question a driver glancing over actually has.
+              Nothing else: every lit pixel is the cost this mode exists to
+              avoid. The wake tap is the whole surface, handled above, so there
+              is no target here that needs to stay findable. */}
+          <View style={styles.blackoutDot} />
+        </View>
+      )}
+
+      {!dimmed && (
       <SafeAreaView style={styles.overlay}>
         {/* No panel: the dot and the clock carry the state, so a card behind
             them would only cover road. The word "Standby" said nothing the
@@ -176,6 +230,7 @@ export default function RecorderScreen({
           </View>
         </View>
       </SafeAreaView>
+      )}
     </View>
   );
 }
@@ -183,6 +238,29 @@ export default function RecorderScreen({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.void },
   overlay: { flex: 1, justifyContent: 'space-between' },
+
+  /**
+   * Pure black, not `colors.void`. On OLED a true black pixel is an unlit one,
+   * and the near-black the rest of the UI uses is not — which is the entire
+   * saving on the panels this matters most on.
+   */
+  blackout: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  /** Dim red at a third opacity: readable in a dark car, negligible lit area. */
+  blackoutDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(255, 64, 64, 0.35)',
+  },
 
   header: { paddingHorizontal: 16, paddingTop: STATUS_BAR_INSET + 16 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -245,7 +323,15 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
-  footer: { paddingHorizontal: 16, paddingBottom: 24, gap: 12 },
+  /**
+   * The bottom inset carries the shutter and Save clear of the screen edge.
+   *
+   * Raised from 24: on a dash mount the phone sits low and tilted back, so the
+   * bottom of the screen is the hardest part to reach and the easiest to catch
+   * a gesture bar with. The toast rides up with the controls, which is right —
+   * it is a label for them.
+   */
+  footer: { paddingHorizontal: 16, paddingBottom: 44, gap: 12 },
   toast: {
     alignSelf: 'center',
     paddingVertical: 8,

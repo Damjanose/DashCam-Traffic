@@ -1,6 +1,11 @@
 {
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    "strict": true
+    "strict": true,
+    // `describe`/`it`/`expect` are globals the runner injects, so without this
+    // every spec file is a wall of "Cannot find name" under `tsc --noEmit`.
+    // Naming `types` at all narrows it from "every @types package installed",
+    // so `node` has to be listed back explicitly.
+    "types": ["jest", "node"]
   }
 }

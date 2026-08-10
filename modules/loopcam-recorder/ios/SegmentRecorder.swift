@@ -53,6 +53,22 @@ final class AVSegmentRecorder: NSObject, SegmentRecorder {
   private var session = AVCaptureSession()
   private let sessionQueue = DispatchQueue(label: "loopcam.capture")
 
+  /// The pixel format every stage of the pipeline agrees on.
+  ///
+  /// Stated once and applied to the capture outputs *and* the writer's pixel
+  /// buffer pool, rather than left to each end's default. The composite renders
+  /// from a buffer of this format into a buffer of this format, so no
+  /// conversion happens anywhere along the way — but only because both ends are
+  /// pinned here. Left to the defaults the two could differ in video versus
+  /// full range, which does not fail: it silently shifts the levels of every
+  /// recorded frame, crushing blacks or washing the picture out, and there is
+  /// no error anywhere to notice it by.
+  private static let pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+
+  /// Frames per second the back camera is held to. Thirty is what dashcam
+  /// footage is read at; everything above it is power and disk for nothing.
+  private static let targetFrameRate: CMTimeScale = 30
+
   private let videoOutput = AVCaptureVideoDataOutput()
   /// The front camera in `both` mode. Never written to a file of its own — it
   /// exists to be composited into the back camera's frame.
@@ -159,6 +175,7 @@ final class AVSegmentRecorder: NSObject, SegmentRecorder {
           output: output,
           videoSettings: self.videoSettings(),
           audioSettings: self.audioEnabled ? self.audioSettings() : nil,
+          pixelFormat: Self.pixelFormat,
           // A closure rather than a stored frame: the writer outlives many
           // front frames, and reading through to the recorder at composite time
           // is what keeps it looking at the newest one.
@@ -286,6 +303,9 @@ final class AVSegmentRecorder: NSObject, SegmentRecorder {
     session.addInput(cameraInput)
 
     videoOutput.alwaysDiscardsLateVideoFrames = true
+    videoOutput.videoSettings = [
+      kCVPixelBufferPixelFormatTypeKey as String: Self.pixelFormat
+    ]
     videoOutput.setSampleBufferDelegate(self, queue: sessionQueue)
     guard session.canAddOutput(videoOutput) else {
       throw RecorderError.cameraUnavailable("the capture session rejected the video output")
@@ -304,6 +324,33 @@ final class AVSegmentRecorder: NSObject, SegmentRecorder {
       connection.automaticallyAdjustsVideoMirroring = false
       connection.isVideoMirrored = position == .front
     }
+
+    clampFrameRate(camera)
+  }
+
+  /// 30 fps, explicitly.
+  ///
+  /// A preset alone leaves the frame rate to the chosen format's default, which
+  /// in good light is 60 on a good many devices — double the composites, double
+  /// the encoded frames and double the file, for motion detail no dashcam use
+  /// ever reads. The dual-camera path has always clamped its front stream
+  /// (`applyFormat`); the single-camera path, which is what almost every drive
+  /// actually runs, did not.
+  ///
+  /// Clamped to what the active format will accept, because assigning outside
+  /// the supported range throws — and losing the whole session over a frame
+  /// rate would be a poor trade for the power it saves.
+  private func clampFrameRate(_ device: AVCaptureDevice) {
+    let duration = CMTime(value: 1, timescale: Self.targetFrameRate)
+    guard
+      let range = device.activeFormat.videoSupportedFrameRateRanges.first,
+      duration >= range.minFrameDuration,
+      duration <= range.maxFrameDuration,
+      (try? device.lockForConfiguration()) != nil
+    else { return }
+    defer { device.unlockForConfiguration() }
+    device.activeVideoMinFrameDuration = duration
+    device.activeVideoMaxFrameDuration = duration
   }
 
   /// Both cameras at once.
@@ -364,6 +411,9 @@ final class AVSegmentRecorder: NSObject, SegmentRecorder {
     }
 
     output.alwaysDiscardsLateVideoFrames = true
+    output.videoSettings = [
+      kCVPixelBufferPixelFormatTypeKey as String: Self.pixelFormat
+    ]
     output.setSampleBufferDelegate(self, queue: sessionQueue)
     guard session.canAddOutput(output) else {
       throw RecorderError.cameraUnavailable("the session rejected a video output")
@@ -579,6 +629,11 @@ private final class ClipWriter {
     output: URL,
     videoSettings: [String: Any],
     audioSettings: [String: Any]?,
+    /// The capture outputs' pixel format, so the composite's destination pool
+    /// matches its source exactly. Passed in rather than chosen here: one place
+    /// decides it, and a writer that quietly disagreed with the camera would
+    /// shift the levels of every recorded frame without raising anything.
+    pixelFormat: OSType,
     frontFrame: @escaping () -> CIImage?,
     speedField: @escaping () -> String,
     onFinished: @escaping (Clip) -> Void,
@@ -603,11 +658,21 @@ private final class ClipWriter {
     }
     writer.add(videoInput)
 
-    // 32BGRA because that is what CoreImage renders into without a conversion
-    // pass. Dimensions come from the settings the output itself recommended, so
-    // the pool matches the frames the camera is actually delivering.
+    // The same NV12 the capture outputs are pinned to, which is also what the
+    // H.264 encoder consumes. Asking for 32BGRA — as this did — bought a
+    // YUV→RGB conversion on the way into the composite and an RGB→YUV
+    // conversion on the way out of it, per frame, forever, to draw a text plate
+    // in one corner. Core Image renders straight into a biplanar destination,
+    // so with both ends on one format neither conversion happens at all.
+    //
+    // IOSurface-backed, or the render falls back to the CPU and the two
+    // conversions are replaced by something worse.
+    //
+    // Dimensions come from the settings the output itself recommended, so the
+    // pool matches the frames the camera is actually delivering.
     var attributes: [String: Any] = [
-      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+      kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
+      kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
     ]
     if let width = videoSettings[AVVideoWidthKey] as? Int,
       let height = videoSettings[AVVideoHeightKey] as? Int
@@ -708,7 +773,18 @@ private final class ClipWriter {
     if let front = frontFrame(), let pip = renderer.pip(for: front, pixelSize: size) {
       composed = pip.composited(over: composed)
     }
-    renderer.context.render(overlay.composited(over: composed), to: destination)
+    // `colorSpace: nil` completes what the context's null `workingColorSpace`
+    // started: no conversion on output either, so the pixels reach the encoder
+    // exactly as the sensor delivered them. `bounds` is the source frame rather
+    // than the composited image's own extent — compositing takes the union of
+    // the two, and a stamp laid a fraction outside the frame would otherwise
+    // grow the render past the destination buffer.
+    renderer.context.render(
+      overlay.composited(over: composed),
+      to: destination,
+      bounds: CGRect(origin: .zero, size: size),
+      colorSpace: nil
+    )
     if !videoAdaptor.append(destination, withPresentationTime: pts) {
       videoInput.append(sampleBuffer)
     }

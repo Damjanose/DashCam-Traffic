@@ -30,11 +30,45 @@ class LoopcamRecorderModule : Module(), SegmentController.Listener {
   private val cameraRecorder by lazy { CameraXSegmentRecorder(context) }
   private val configStore by lazy { ConfigStore(context) }
   private val cameraProbe by lazy { CameraProbe(context) }
+  private val batteryMonitor by lazy { BatteryMonitor(context) }
+
+  /**
+   * The thermal listener. Its callback only refreshes [latestThermal] — the
+   * guardrails are evaluated at clip boundaries rather than on the platform's
+   * schedule, so a device flapping between two levels cannot rebuild the
+   * session twice a second.
+   */
+  private val thermalMonitor by lazy {
+    ThermalMonitor(context) { level -> latestThermal = level }
+  }
+
+  @Volatile
+  private var latestThermal: ThermalLevel = ThermalLevel.NOMINAL
+
+  /**
+   * What the guardrails read, bridged to the platform monitors.
+   *
+   * An object rather than the monitors themselves, so [SegmentController] — and
+   * the JVM tests that drive it — depend on three readings instead of on
+   * Android's PowerManager and a sticky broadcast.
+   */
+  private val deviceConditions = object : SegmentController.Conditions {
+    override val thermalLevel: ThermalLevel get() = latestThermal
+    override val batteryPercent: Int get() = batteryMonitor.levelPercent
+    override val isCharging: Boolean get() = batteryMonitor.isCharging
+  }
 
   override fun definition() = ModuleDefinition {
     Name("LoopcamRecorder")
 
-    Events("onStateChange", "onClipFinished", "onSaved", "onStorageWarning", "onError")
+    Events(
+      "onStateChange",
+      "onClipFinished",
+      "onSaved",
+      "onStorageWarning",
+      "onError",
+      "onThermalChange",
+    )
 
     OnCreate {
       live = this@LoopcamRecorderModule
@@ -49,6 +83,10 @@ class LoopcamRecorderModule : Module(), SegmentController.Listener {
       // Kicked off here so the answer is ready by the time the first render
       // asks for it; the probe itself runs on its own thread.
       cameraProbe
+      // Started with the module rather than with a recording: the listener is
+      // free when nothing is changing, and a session begun on an already-hot
+      // phone should know that at Play rather than at the first clip boundary.
+      thermalMonitor.start()
     }
 
     OnDestroy {
@@ -57,6 +95,7 @@ class LoopcamRecorderModule : Module(), SegmentController.Listener {
       if (live === this@LoopcamRecorderModule) live = null
       controller?.release()
       controller = null
+      thermalMonitor.close()
       cameraRecorder.lifecycleOwner = null
       runCatching { RecordingService.stop(context) }
     }
@@ -279,6 +318,12 @@ class LoopcamRecorderModule : Module(), SegmentController.Listener {
   override fun onError(code: RecorderErrorCode, message: String) =
     sendEvent("onError", mapOf("code" to code.jsValue, "message" to message))
 
+  override fun onThermalChange(level: ThermalLevel, degradedTo: VideoQuality?) =
+    sendEvent(
+      "onThermalChange",
+      mapOf("level" to level.jsValue, "degradedTo" to degradedTo?.jsValue),
+    )
+
   // --- notification controls ----------------------------------------------
 
   /**
@@ -332,6 +377,7 @@ class LoopcamRecorderModule : Module(), SegmentController.Listener {
       // has pushed anything — the notification's action, or a restart — must
       // record with the camera and tier the user actually chose.
       it.configure(configStore.load())
+      it.attachConditions(deviceConditions)
       controller = it
     }
   }

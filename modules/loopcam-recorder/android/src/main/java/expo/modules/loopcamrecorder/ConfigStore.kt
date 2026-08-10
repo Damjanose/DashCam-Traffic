@@ -36,6 +36,8 @@ internal class ConfigStore(context: Context) {
       speedUnit = SpeedUnit.from(prefs.getString(SPEED_UNIT, defaults.speedUnit)!!).jsValue
       impactDetectionEnabled = prefs.getBoolean(IMPACT, defaults.impactDetectionEnabled)
       autoStopBatteryPercent = prefs.getInt(BATTERY, defaults.autoStopBatteryPercent)
+      screenDimAfterSec = prefs.getInt(SCREEN_DIM, defaults.screenDimAfterSec)
+      thermalAutoDegrade = prefs.getBoolean(THERMAL_DEGRADE, defaults.thermalAutoDegrade)
     }
   }
 
@@ -50,6 +52,8 @@ internal class ConfigStore(context: Context) {
       .putString(SPEED_UNIT, config.speedUnit)
       .putBoolean(IMPACT, config.impactDetectionEnabled)
       .putInt(BATTERY, config.autoStopBatteryPercent)
+      .putInt(SCREEN_DIM, config.screenDimAfterSec)
+      .putBoolean(THERMAL_DEGRADE, config.thermalAutoDegrade)
       .apply()
   }
 
@@ -63,5 +67,7 @@ internal class ConfigStore(context: Context) {
     const val SPEED_UNIT = "speedUnit"
     const val IMPACT = "impactDetectionEnabled"
     const val BATTERY = "autoStopBatteryPercent"
+    const val SCREEN_DIM = "screenDimAfterSec"
+    const val THERMAL_DEGRADE = "thermalAutoDegrade"
   }
 }

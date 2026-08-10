@@ -87,6 +87,8 @@ struct RecorderConfig: Record {
   @Field var speedUnit: String = "kmh"
   @Field var impactDetectionEnabled: Bool = true
   @Field var autoStopBatteryPercent: Int = 15
+  @Field var screenDimAfterSec: Int = 20
+  @Field var thermalAutoDegrade: Bool = true
 
   /// §2.2 — max_clips = ceil(buffer_duration / clip_duration).
   var maxClips: Int {
@@ -117,7 +119,20 @@ struct RecorderConfig: Record {
       "speedUnit": speedUnit,
       "impactDetectionEnabled": impactDetectionEnabled,
       "autoStopBatteryPercent": autoStopBatteryPercent,
+      "screenDimAfterSec": screenDimAfterSec,
+      "thermalAutoDegrade": thermalAutoDegrade,
     ]
+  }
+
+  /// The same config at a different tier, for a thermal step-down.
+  ///
+  /// Deliberately never persisted: the degraded tier answers a condition, not a
+  /// preference, and storing it would mean one hot afternoon silently
+  /// downgrading every drive that followed.
+  func withQuality(_ newQuality: VideoQuality) -> RecorderConfig {
+    var copy = self
+    copy.quality = newQuality.rawValue
+    return copy
   }
 }
 
@@ -146,6 +161,10 @@ enum SaveTrigger: String {
   case manual
   case impact
   case lowBattery
+
+  /// The device got hot enough that the OS was about to take the camera away,
+  /// so the buffer was saved while saving it was still our decision.
+  case thermal
 }
 
 struct SavedClip {
