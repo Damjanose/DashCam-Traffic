@@ -20,6 +20,36 @@ public class LoopcamRecorderModule: Module, SegmentControllerDelegate {
   /// otherwise leaves a dead module answering the Lock Screen.
   private var liveActivityObservers: [NSObjectProtocol] = []
 
+  /// Whether the buffer survives the screen locking.
+  ///
+  /// Two background modes are declared (Info.plist `UIBackgroundModes`), and
+  /// each is only *live* when its feature is switched on: `audio` needs the
+  /// `AVAudioSession` that adding the mic input activates, and `location` needs
+  /// `allowsBackgroundLocationUpdates`, which the tracker only sets when tagging
+  /// is on. With both off iOS suspends the process the moment the phone locks
+  /// and the loop stops — silently, mid-drive, which is the one failure this app
+  /// must not have.
+  private var survivesLock: Bool {
+    let config = controller.currentConfig
+    return config.audioEnabled || config.locationTaggingEnabled
+  }
+
+  /// Pin the screen awake only when nothing else can carry the session.
+  ///
+  /// This used to be unconditional, which meant a two-hour drive lit a display
+  /// for two hours: 1.5–3 W in a sunlit car, more than the camera, the encoder
+  /// and the receiver put together, and the largest single reason the phone
+  /// came off the bracket hot. The awake screen is the *fallback* for a config
+  /// with no background mode, not the mechanism.
+  ///
+  /// Distinct from driving mode's blackout, which drops the brightness under a
+  /// screen that is still formally awake. Both are wanted: that one decides
+  /// what the panel draws, this one decides whether iOS may sleep at all.
+  private func applyIdleTimer() {
+    let pin = !survivesLock
+    DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = pin }
+  }
+
   public func definition() -> ModuleDefinition {
     Name("LoopcamRecorder")
 
@@ -56,6 +86,12 @@ public class LoopcamRecorderModule: Module, SegmentControllerDelegate {
       // cold start, which is not a settings screen.
       ConfigStore.save(config)
       self.controller.configure(config)
+      // Turning audio off mid-drive with location also off would otherwise
+      // leave iOS free to sleep a session that can no longer survive it — and
+      // the reverse, turning either back on, should give the screen up again.
+      if self.controller.status.state != .idle {
+        self.applyIdleTimer()
+      }
     }
 
     Function("getConfig") {
@@ -122,10 +158,11 @@ public class LoopcamRecorderModule: Module, SegmentControllerDelegate {
 
     /// PLAY.
     AsyncFunction("start") { () -> [String: Any] in
-      // §5.2 — iOS has no foreground-service equivalent. Keeping the screen
-      // awake is the honest mechanism behind "driving mode"; an active audio
-      // session (configured in AVSegmentRecorder) is what buys background time.
-      DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true }
+      // §5.2 — iOS has no foreground-service equivalent. An active audio
+      // session (configured in AVSegmentRecorder) or background location is
+      // what buys background time; see `applyIdleTimer` for when the screen has
+      // to stay up instead.
+      self.applyIdleTimer()
       self.controller.start()
       // The Lock Screen card is the only control surface once the phone locks.
       LiveActivityBridge.post(LiveActivityBridge.start, self.controller.status)
