@@ -1,4 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
 import {
   Pressable,
   SafeAreaView,
@@ -57,6 +58,7 @@ export default function RecorderScreen({
     play,
     stop,
     save,
+    setReadoutsVisible,
   } =
     useRecorder();
 
@@ -67,6 +69,14 @@ export default function RecorderScreen({
    * something has happened.
    */
   const { dimmed, wake } = useDrivingDim(isRecording);
+
+  // A blacked-out screen has no readouts to keep current, so the extrapolation
+  // ticker can stop with it. Fed back rather than passed in because the dim is
+  // derived from `isRecording`, which comes out of the hook being told — the
+  // two cannot both be arguments to each other.
+  useEffect(() => {
+    setReadoutsVisible(!dimmed);
+  }, [dimmed, setReadoutsVisible]);
 
   return (
     // Every touch on the screen wakes it, including ones that land on a

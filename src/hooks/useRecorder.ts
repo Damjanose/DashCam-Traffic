@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 
 import {
   LoopcamRecorder,
@@ -39,6 +40,18 @@ const ANCHOR_DRIFT_MS = 2000;
  * so the buttons can never disagree with what is actually on disk.
  */
 export function useRecorder({ preview = true }: { preview?: boolean } = {}) {
+  /**
+   * Whether anything on screen is showing the extrapolated readouts.
+   *
+   * Set by the caller rather than read from anywhere here: the recorder screen
+   * blacks itself out after a spell without a tap, and only it knows that.
+   * State rather than an argument because the screen learns it *from*
+   * `isRecording`, which comes out of this hook — passing it in as a parameter
+   * would need the two to be evaluated in an order neither can give the other.
+   *
+   * Defaults to visible, so a caller that never sets it behaves as before.
+   */
+  const [readoutsVisible, setReadoutsVisible] = useState(true);
   // Seeded from native, never from the defaults: the engine outlives this hook
   // (App.tsx unmounts the recorder screen to browse saved clips) and only emits
   // at clip boundaries, so starting from a hardcoded idle status would show
@@ -195,14 +208,50 @@ export function useRecorder({ preview = true }: { preview?: boolean } = {}) {
    * a 1 s interval drifts and visibly skips a second every so often.
    */
   const [now, setNow] = useState(() => Date.now());
+
+  /**
+   * Whether the readouts are worth re-computing at all.
+   *
+   * The rate above is only worth paying for while a human is looking. The
+   * buffer is native's and keeps running regardless — this gates the *display*,
+   * nothing else — so backgrounded, or blacked out by driving mode, the ticker
+   * stops entirely and one render on return catches the clock up. Over a
+   * two-hour drive that is some twenty-eight thousand renders nobody sees.
+   *
+   * Safe only because the clock is anchored to the instant Play was pressed
+   * rather than accumulated tick by tick (see [anchorRef]): a paused ticker
+   * loses no time, it just stops asking what the time is.
+   */
+  const [appActive, setAppActive] = useState(
+    // Anything that is not positively backgrounded counts as visible *at
+    // mount*, where the platform may still be reporting `unknown` — starting
+    // from a strict `=== 'active'` there leaves the clock frozen at 00:00 until
+    // the first AppState change happens to arrive, which on a cold start into a
+    // running session may be minutes. Real transitions below are strict; only
+    // the initial guess is lenient.
+    () => AppState.currentState !== 'background' && AppState.currentState !== 'inactive',
+  );
   useEffect(() => {
-    if (!isRecording) return;
+    const subscription = AppState.addEventListener('change', (next) => {
+      const active = next === 'active';
+      setAppActive(active);
+      // Immediately, rather than waiting up to a tick: returning to the app and
+      // finding a stale clock is exactly the "is this thing recording?" doubt
+      // the readouts exist to answer.
+      if (active) setNow(Date.now());
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const readoutsLive = isRecording && appActive && readoutsVisible;
+  useEffect(() => {
+    if (!readoutsLive) return;
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), TICK_MS);
     return () => clearInterval(id);
     // Deliberately not keyed on `status`: re-basing the ticker on every event
     // is what used to make the clock lurch forward and then fall back.
-  }, [isRecording]);
+  }, [readoutsLive]);
 
   /**
    * The clock runs off the instant Play was pressed, reconstructed once from a
@@ -263,5 +312,6 @@ export function useRecorder({ preview = true }: { preview?: boolean } = {}) {
     play,
     stop,
     save,
+    setReadoutsVisible,
   };
 }
