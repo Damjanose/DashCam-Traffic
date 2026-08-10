@@ -35,5 +35,10 @@
   "jest": {
     "preset": "jest-expo"
   },
+  "pnpm": {
+    "overrides": {
+      "ansi-regex": "5.0.1"
+    }
+  },
   "private": true
 }
