@@ -52,6 +52,19 @@ describe('nextDimState', () => {
     expect(twice).toEqual(once);
   });
 
+  it('never dims when the delay is zero', () => {
+    // "Never dim" in Settings. The most expensive choice in the app, and the
+    // driver's to make.
+    expect(nextDimState(at(0), { type: 'tick' }, 10 * 60 * 1000, 0).dimmed).toBe(false);
+  });
+
+  it('honours a delay other than the default', () => {
+    expect(nextDimState(at(0), { type: 'tick' }, 9_999, 10_000).dimmed).toBe(false);
+    expect(nextDimState(at(0), { type: 'tick' }, 10_000, 10_000).dimmed).toBe(true);
+    // And a longer one does not dim at the default's boundary.
+    expect(nextDimState(at(0), { type: 'tick' }, DIM_AFTER_MS, 60_000).dimmed).toBe(false);
+  });
+
   it('returns the same object when a wake event changes nothing', () => {
     // The screen dispatches `interaction` on every touch. Allocating a new
     // state for each one would re-render the whole driving screen on a scroll.

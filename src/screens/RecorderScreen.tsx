@@ -58,6 +58,7 @@ export default function RecorderScreen({
     play,
     stop,
     save,
+    config,
     setReadoutsVisible,
   } =
     useRecorder();
@@ -68,7 +69,7 @@ export default function RecorderScreen({
    * and after the phone is seated in its bracket nobody looks at it again until
    * something has happened.
    */
-  const { dimmed, wake } = useDrivingDim(isRecording);
+  const { dimmed, wake } = useDrivingDim(isRecording, config.screenDimAfterSec);
 
   // A blacked-out screen has no readouts to keep current, so the extrapolation
   // ticker can stop with it. Fed back rather than passed in because the dim is

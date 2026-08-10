@@ -81,6 +81,35 @@ class RecorderConfig : Record {
   @Field var speedUnit: String = "kmh"
   @Field var impactDetectionEnabled: Boolean = true
   @Field var autoStopBatteryPercent: Int = 15
+  @Field var screenDimAfterSec: Int = 20
+  @Field var thermalAutoDegrade: Boolean = true
+
+  /**
+   * The same config at a different tier, for a thermal step-down.
+   *
+   * A copy rather than a mutation, and deliberately never persisted: the
+   * degraded tier answers a condition, and writing it to the store would mean a
+   * single hot afternoon silently downgrading every drive that followed.
+   *
+   * `Record` has no generated `copy`, so the fields are listed. A field added
+   * without being added here would be silently dropped at the moment the
+   * session rebuilds — which is why this sits directly under them.
+   */
+  fun copyWithQuality(newQuality: VideoQuality): RecorderConfig {
+    val copy = RecorderConfig()
+    copy.clipDurationSec = clipDurationSec
+    copy.bufferDurationSec = bufferDurationSec
+    copy.quality = newQuality.jsValue
+    copy.cameraMode = cameraMode
+    copy.audioEnabled = audioEnabled
+    copy.locationTaggingEnabled = locationTaggingEnabled
+    copy.speedUnit = speedUnit
+    copy.impactDetectionEnabled = impactDetectionEnabled
+    copy.autoStopBatteryPercent = autoStopBatteryPercent
+    copy.screenDimAfterSec = screenDimAfterSec
+    copy.thermalAutoDegrade = thermalAutoDegrade
+    return copy
+  }
 
   /** §2.2 — max_clips = ceil(buffer_duration / clip_duration). */
   val maxClips: Int
@@ -102,6 +131,8 @@ class RecorderConfig : Record {
     "speedUnit" to speedUnit,
     "impactDetectionEnabled" to impactDetectionEnabled,
     "autoStopBatteryPercent" to autoStopBatteryPercent,
+    "screenDimAfterSec" to screenDimAfterSec,
+    "thermalAutoDegrade" to thermalAutoDegrade,
   )
 }
 
@@ -128,6 +159,12 @@ enum class SaveTrigger(val jsValue: String) {
   MANUAL("manual"),
   IMPACT("impact"),
   LOW_BATTERY("lowBattery"),
+
+  /**
+   * The device got hot enough that the OS was about to take the camera away, so
+   * the buffer was saved while saving it was still our decision.
+   */
+  THERMAL("thermal"),
 }
 
 data class SavedClip(

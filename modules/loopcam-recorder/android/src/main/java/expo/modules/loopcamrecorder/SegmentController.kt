@@ -25,6 +25,23 @@ class SegmentController(
     fun onClipFinished(status: BufferStatus)
     fun onSaved(clip: SavedClip)
     fun onError(code: RecorderErrorCode, message: String)
+
+    /**
+     * The device's thermal state, and the tier the session was stepped down to
+     * because of it — null while recording at the tier that was asked for.
+     */
+    fun onThermalChange(level: ThermalLevel, degradedTo: VideoQuality?)
+  }
+
+  /**
+   * Asked at every clip boundary, so the loop can stop itself before conditions
+   * stop it. Both readings come from the platform and neither decides anything:
+   * [Guardrails] does.
+   */
+  interface Conditions {
+    val thermalLevel: ThermalLevel
+    val batteryPercent: Int
+    val isCharging: Boolean
   }
 
   private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
@@ -43,6 +60,54 @@ class SegmentController(
    */
   private var clipGeneration = 0
   private var consecutiveClipFailures = 0
+
+  /**
+   * The tier the *session* is running, which after a thermal step-down is not
+   * the tier in [config].
+   *
+   * Held separately rather than written back into the config for two reasons: a
+   * degrade must not be persisted — it answers a condition, not a preference —
+   * and the next tier down has to be computed from where the session actually
+   * is, or every thermal event would step down from the same place and rebuild
+   * the session for no change.
+   *
+   * Null means "recording at what was asked for".
+   */
+  private var degradedQuality: VideoQuality? = null
+
+  /** The tier actually being recorded right now. */
+  private val activeQuality: VideoQuality
+    get() = degradedQuality ?: config.videoQuality
+
+  /**
+   * Set when a guardrail decides the session must come down at the next clip
+   * boundary. Deferred rather than acted on immediately because a rebuild drops
+   * the clip in flight, and a hole in the buffer is what all of this exists to
+   * prevent.
+   */
+  private var pendingDegrade: VideoQuality? = null
+
+  /** Platform readings for the guardrails. Null until the module attaches one. */
+  private var conditions: Conditions? = null
+
+  /**
+   * The last level reported to JS, so an unchanged reading at every clip
+   * boundary does not become an event every ten seconds for the whole drive.
+   */
+  private var lastReportedThermal: ThermalLevel? = null
+
+  /**
+   * Set once a guardrail has decided to end the session, and never cleared
+   * within it.
+   *
+   * Without it the stop never happens: [saveThenStop] cuts the in-flight clip
+   * to snapshot the buffer, that clip finishing runs [onClipFinished], and the
+   * conditions that triggered the guardrail are still true a second later — so
+   * it fires again, cuts another clip, and the recorder saves in a loop instead
+   * of stopping. A phone hot enough to reach `CRITICAL` would fill the gallery
+   * while it did.
+   */
+  private var guardrailStopInFlight = false
 
   /** Saves waiting for the clip they cut short to finish finalizing. */
   private val pendingSaves = mutableListOf<PendingSave>()
@@ -72,6 +137,9 @@ class SegmentController(
 
   fun currentConfig(): RecorderConfig = config
 
+  /** Attach the platform readings the guardrails run on. Called once, at setup. */
+  fun attachConditions(source: Conditions) = executor.execute { conditions = source }
+
   fun status(): BufferStatus = BufferStatus(
     state = state,
     clipCount = buffer.size,
@@ -98,6 +166,13 @@ class SegmentController(
     clipIndex = 0
     consecutiveClipFailures = 0
     buffer = RingBuffer(config.maxClips)
+    // A fresh session starts at the tier the driver chose. Carrying a degrade
+    // across would mean one hot drive quietly downgrading every later one, and
+    // the phone may well have cooled in the car park since.
+    degradedQuality = null
+    pendingDegrade = null
+    lastReportedThermal = null
+    guardrailStopInFlight = false
 
     // Before prepare(), not after: the receiver takes 5–30 s to reach a first
     // fix from cold, and every second of that head start is a second of footage
@@ -274,9 +349,122 @@ class SegmentController(
       }
     }
     listener.onClipFinished(status())
-    startNextClip()
+
+    // The clip boundary is the one moment a rebuild costs nothing: the previous
+    // clip is closed and the next has not started, so the buffer takes no gap.
+    val degradeTo = pendingDegrade
+    if (degradeTo != null) {
+      pendingDegrade = null
+      rebuildAt(degradeTo)
+    } else {
+      startNextClip()
+    }
     // After the new clip is rolling, so a Save never costs the buffer a frame.
     flushPendingSaves()
+
+    // Last, and only once the loop is running again: a guardrail may stop the
+    // session outright, and doing that before the pending saves were flushed
+    // would strand them.
+    evaluateGuardrails()
+  }
+
+  /**
+   * Rebuild the capture session at [quality], mid-drive.
+   *
+   * The one place the session is rebuilt without a Stop, and it exists because
+   * the alternative at `SERIOUS` is to keep recording at a tier the platform is
+   * already throttling until it takes the camera away entirely.
+   *
+   * The buffer is deliberately *kept*. Its clips are at the old tier and the
+   * new ones will not be, so a Save spanning the change merges clips of two
+   * resolutions — which the merge handles, and which is in any case better than
+   * throwing away footage of an incident because the phone got warm. A clip of
+   * the wrong resolution is evidence; a deleted one is not.
+   *
+   * A failed rebuild stops the session rather than leaving a UI that claims to
+   * be recording into a camera that is no longer bound.
+   */
+  private fun rebuildAt(quality: VideoQuality) {
+    Log.i(TAG, "Thermal step-down: rebuilding at ${quality.jsValue}")
+    degradedQuality = quality
+    val degraded = config.copyWithQuality(quality)
+
+    recorder.release()
+    runCatching { recorder.prepare(degraded) }
+      .onSuccess {
+        listener.onThermalChange(lastReportedThermal ?: ThermalLevel.SERIOUS, quality)
+        startNextClip()
+      }
+      .onFailure { error ->
+        fail(RecorderErrorCode.CAMERA_UNAVAILABLE, error)
+        // Whatever is already in the buffer is worth more than a tidy teardown.
+        saveThenStop(SaveTrigger.THERMAL)
+      }
+  }
+
+  /**
+   * Thermal and battery, checked once per clip.
+   *
+   * At a clip boundary rather than on a timer: it is a wakeup that already
+   * happens, and neither a temperature nor a battery level moves meaningfully
+   * inside one clip. Polling either on its own schedule would spend power to
+   * find out whether we are spending too much power.
+   */
+  private fun evaluateGuardrails() {
+    if (state != RecorderState.RECORDING) return
+    // A stop is already on its way; the conditions that triggered it are still
+    // true and would trigger it again on every boundary until it lands.
+    if (guardrailStopInFlight) return
+    val reading = conditions ?: return
+
+    val level = reading.thermalLevel
+    if (level != lastReportedThermal) {
+      lastReportedThermal = level
+      listener.onThermalChange(level, degradedQuality)
+    }
+
+    if (
+      Guardrails.shouldStopForBattery(
+        levelPercent = reading.batteryPercent,
+        isCharging = reading.isCharging,
+        thresholdPercent = config.autoStopBatteryPercent,
+      )
+    ) {
+      Log.i(TAG, "Battery at ${reading.batteryPercent}% — saving and stopping")
+      saveThenStop(SaveTrigger.LOW_BATTERY)
+      return
+    }
+
+    when (val action = Guardrails.forThermal(level, activeQuality, config.thermalAutoDegrade)) {
+      is GuardrailAction.None -> Unit
+      // Taken at the *next* boundary, not here: this runs just after the new
+      // clip started rolling, and rebuilding now would drop it.
+      is GuardrailAction.Degrade -> pendingDegrade = action.quality
+      is GuardrailAction.SaveAndStop -> {
+        Log.i(TAG, "Thermal level $level — saving and stopping")
+        saveThenStop(action.trigger)
+      }
+    }
+  }
+
+  /**
+   * Save the buffer, then stop — in that order, and never the reverse.
+   *
+   * The whole point of a guardrail firing is that the footage in hand survives
+   * the condition that triggered it, and [stop] discards the buffer. Stopping
+   * first would mean a feature whose only effect was to lose the drive slightly
+   * earlier than the operating system would have.
+   *
+   * The stop is chained off the save's completion rather than scheduled after
+   * it, because a merge takes as long as it takes.
+   */
+  private fun saveThenStop(trigger: SaveTrigger) {
+    if (guardrailStopInFlight) return
+    guardrailStopInFlight = true
+    save(trigger) { result ->
+      result.onFailure { Log.w(TAG, "Guardrail save failed; stopping anyway", it) }
+      stop()
+    }
   }
 
   /**

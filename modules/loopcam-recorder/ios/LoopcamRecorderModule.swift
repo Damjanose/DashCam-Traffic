@@ -20,6 +20,35 @@ public class LoopcamRecorderModule: Module, SegmentControllerDelegate {
   /// otherwise leaves a dead module answering the Lock Screen.
   private var liveActivityObservers: [NSObjectProtocol] = []
 
+  /// The thermal listener. Its callback only refreshes `latestThermal` — the
+  /// guardrails are evaluated at clip boundaries rather than on the platform's
+  /// schedule, so a device flapping between two levels cannot rebuild the
+  /// session twice a second.
+  private lazy var thermalMonitor = ThermalMonitor { [weak self] level in
+    self?.latestThermal = level
+  }
+
+  private var latestThermal: ThermalLevel = .nominal
+
+  /// What the guardrails read, bridged to the platform monitors.
+  ///
+  /// A separate object rather than the module itself, so `SegmentController`
+  /// depends on three readings instead of on the whole bridge.
+  private lazy var deviceConditions = DeviceConditions(module: self)
+
+  /// Reads the module's monitors on the controller's behalf.
+  fileprivate final class DeviceConditions: RecorderConditions {
+    private weak var module: LoopcamRecorderModule?
+
+    init(module: LoopcamRecorderModule) {
+      self.module = module
+    }
+
+    var thermalLevel: ThermalLevel { module?.latestThermal ?? .nominal }
+    var batteryPercent: Int { BatteryMonitor.levelPercent }
+    var isCharging: Bool { BatteryMonitor.isCharging }
+  }
+
   /// Whether the buffer survives the screen locking.
   ///
   /// Two background modes are declared (Info.plist `UIBackgroundModes`), and
@@ -53,7 +82,14 @@ public class LoopcamRecorderModule: Module, SegmentControllerDelegate {
   public func definition() -> ModuleDefinition {
     Name("LoopcamRecorder")
 
-    Events("onStateChange", "onClipFinished", "onSaved", "onStorageWarning", "onError")
+    Events(
+      "onStateChange",
+      "onClipFinished",
+      "onSaved",
+      "onStorageWarning",
+      "onError",
+      "onThermalChange"
+    )
 
     OnCreate {
       // Before anything reads the config: the controller starts on the type's
@@ -69,6 +105,11 @@ public class LoopcamRecorderModule: Module, SegmentControllerDelegate {
       // §6 — needed for the low-battery auto-save-and-stop threshold.
       UIDevice.current.isBatteryMonitoringEnabled = true
       self.observeLiveActivity()
+      // Started with the module rather than with a recording: the observer is
+      // free when nothing is changing, and a session begun on an already-hot
+      // phone should know that at Play rather than at the first clip boundary.
+      self.thermalMonitor.start()
+      self.controller.attachConditions(self.deviceConditions)
     }
 
     OnDestroy {
@@ -77,6 +118,7 @@ public class LoopcamRecorderModule: Module, SegmentControllerDelegate {
       // The session dies with the module, so the card has to go with it rather
       // than sit on the Lock Screen offering buttons that no longer land.
       LiveActivityBridge.postEnd()
+      self.thermalMonitor.stop()
       self.controller.release()
     }
 
@@ -274,6 +316,13 @@ public class LoopcamRecorderModule: Module, SegmentControllerDelegate {
   func segmentControllerDidError(_ code: RecorderErrorCode, _ message: String, _ status: BufferStatus) {
     sendEvent("onError", ["code": code.rawValue, "message": message])
     LiveActivityBridge.post(LiveActivityBridge.update, status, banner: message)
+  }
+
+  func segmentControllerDidChangeThermal(_ level: ThermalLevel, degradedTo: VideoQuality?) {
+    sendEvent(
+      "onThermalChange",
+      ["level": level.rawValue, "degradedTo": degradedTo?.rawValue as Any]
+    )
   }
 
   // MARK: - Lock Screen controls

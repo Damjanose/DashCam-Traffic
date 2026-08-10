@@ -20,6 +20,21 @@ import { STATUS_BAR_INSET } from './RecorderScreen';
 
 const MODES: CameraMode[] = ['back', 'front', 'both'];
 
+/**
+ * How long the driving screen waits before going dark.
+ *
+ * "Never" is offered but is not the default: an hour of lit display is the
+ * single most expensive thing this app can do, and on a dash mount nobody is
+ * looking at it anyway. The delays are short because the screen's only job
+ * after the phone is seated is to be woken deliberately.
+ */
+const DIM_DELAYS: readonly { sec: number; label: string }[] = [
+  { sec: 10, label: 'Dim after 10 seconds' },
+  { sec: 20, label: 'Dim after 20 seconds' },
+  { sec: 60, label: 'Dim after 1 minute' },
+  { sec: 0, label: 'Never dim' },
+];
+
 const SPEED_UNITS: { value: SpeedUnit; label: string }[] = [
   { value: 'kmh', label: 'km/h' },
   { value: 'mph', label: 'mph' },
@@ -217,6 +232,35 @@ export default function SettingsScreen({ onBack }: { onBack: () => void }) {
         <Text style={styles.footnote}>
           The speed is burned into saved footage next to the clock, and written to a JSON file
           beside each clip. Nothing leaves your phone. Applies immediately, even while recording.
+        </Text>
+
+        <Text style={styles.section}>Power</Text>
+        <View style={styles.group}>
+          {/* The screen is the most expensive part of a recording session — more
+              than the camera, the encoder and the receiver together — so this is
+              the setting that decides how hot the phone gets on a long drive. */}
+          {DIM_DELAYS.map(({ sec, label }, index) => (
+            <SettingRow
+              key={sec}
+              first={index === 0}
+              label={label}
+              selected={config.screenDimAfterSec === sec}
+              onPress={() => applyConfig({ screenDimAfterSec: sec })}
+            />
+          ))}
+          <SettingSwitch
+            label="Lower quality when hot"
+            note={
+              "A phone on a windscreen in the sun will throttle itself. This steps the recording " +
+              "down a level instead of waiting for the system to shut the camera off."
+            }
+            value={config.thermalAutoDegrade}
+            onValueChange={(thermalAutoDegrade) => applyConfig({ thermalAutoDegrade })}
+          />
+        </View>
+        <Text style={styles.footnote}>
+          Dimming never stops the recording — the buffer keeps running with the screen dark, and a
+          tap anywhere brings it back.
         </Text>
       </ScrollView>
     </SafeAreaView>

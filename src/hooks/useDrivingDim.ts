@@ -33,9 +33,16 @@ const IDLE_POLL_MS = 2_000;
  * dimmed would otherwise hand the user a phone at zero brightness with no
  * obvious way back.
  */
-export function useDrivingDim(isRecording: boolean) {
+export function useDrivingDim(isRecording: boolean, dimAfterSec: number) {
+  // Read through a ref so a settings change mid-drive reaches the reducer
+  // without re-creating it — which would reset the idle window and light the
+  // screen back up every time any unrelated setting was touched.
+  const dimAfterMs = useRef(dimAfterSec * 1000);
+  dimAfterMs.current = dimAfterSec * 1000;
+
   const [state, dispatch] = useReducer(
-    (current: DimState, event: DimEvent) => nextDimState(current, event, Date.now()),
+    (current: DimState, event: DimEvent) =>
+      nextDimState(current, event, Date.now(), dimAfterMs.current),
     Date.now(),
     initialDimState,
   );
@@ -48,14 +55,14 @@ export function useDrivingDim(isRecording: boolean) {
   // The idle ticker only runs while recording, so a parked phone on the standby
   // screen never dims and never polls.
   useEffect(() => {
-    if (!isRecording) {
+    if (!isRecording || dimAfterSec <= 0) {
       dispatch({ type: 'recordingStopped' });
       return;
     }
     dispatch({ type: 'interaction' });
     const id = setInterval(() => dispatch({ type: 'tick' }), IDLE_POLL_MS);
     return () => clearInterval(id);
-  }, [isRecording]);
+  }, [isRecording, dimAfterSec]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {

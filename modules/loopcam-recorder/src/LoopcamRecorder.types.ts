@@ -40,6 +40,17 @@ export type SpeedUnit = 'kmh' | 'mph';
 export type LocationStatus = 'ok' | 'noFix' | 'coarseOnly' | 'denied' | 'disabled';
 
 /**
+ * How hot the device is, normalised across the two platforms.
+ *
+ * A dashcam occupies the worst thermal position a phone ever does: stuck to
+ * glass, in sun, no airflow, usually charging. `serious` maps to Android's
+ * `THERMAL_STATUS_SEVERE` and iOS's `.serious` — the OS is already throttling
+ * by then. `critical` is one step from the system shutting the camera down
+ * itself, with no warning, in the middle of a drive.
+ */
+export type ThermalLevel = 'nominal' | 'fair' | 'serious' | 'critical';
+
+/**
  * What this particular device can do, probed once at startup.
  *
  * Settings renders from this rather than offering every mode and discovering
@@ -93,6 +104,25 @@ export interface RecorderConfig {
   impactDetectionEnabled: boolean;
   /** Auto-save the buffer and stop below this battery level (§6). 0 disables. */
   autoStopBatteryPercent: number;
+  /**
+   * Black the driving screen out after this many seconds without a tap while
+   * recording. 0 keeps the viewfinder lit for the whole drive.
+   *
+   * The display draws more than the camera, the encoder and the receiver
+   * together, so this is the single largest lever the user has over how hot the
+   * phone gets — which is why "never" is offered but is not the default.
+   */
+  screenDimAfterSec: number;
+  /**
+   * Step the recording quality down by itself when the device gets hot.
+   *
+   * Off, the recorder holds the chosen tier until the OS takes the camera away
+   * — which it does at `critical`, without asking and without a warning the
+   * driver will see. On, a hot phone costs resolution instead of the session.
+   * The stepped-down tier is never persisted: it answers a condition, not a
+   * preference, and the next drive starts at whatever was actually chosen.
+   */
+  thermalAutoDegrade: boolean;
 }
 
 /** Live view of the ring buffer, pushed to JS on every clip boundary. */
@@ -121,8 +151,11 @@ export interface SavedClip {
   sizeBytes: number;
   /** Protected clips are exempt from the storage-budget auto-delete (§7.2). */
   protected: boolean;
-  /** Whether this save was triggered by impact detection rather than the user. */
-  trigger: 'manual' | 'impact' | 'lowBattery';
+  /**
+   * What caused this save. Anything but `manual` happened without the driver
+   * pressing anything, so the gallery has to be able to say which.
+   */
+  trigger: 'manual' | 'impact' | 'lowBattery' | 'thermal';
 }
 
 export interface StorageStatus {
@@ -153,4 +186,16 @@ export type LoopcamRecorderEvents = {
    */
   onStorageWarning: (payload: StorageStatus & { deletedClipIds: string[] }) => void;
   onError: (payload: { code: RecorderErrorCode; message: string }) => void;
+  /**
+   * Fired when the device's thermal state changes, and once on Play.
+   *
+   * `degradedTo` is non-null when the recorder stepped the quality down by
+   * itself, so the UI can say what happened rather than leaving the driver to
+   * discover later that their 1080p footage is 720p. It stays non-null while
+   * the session remains degraded — this is the current state, not an edge.
+   */
+  onThermalChange: (payload: {
+    level: ThermalLevel;
+    degradedTo: VideoQuality | null;
+  }) => void;
 };

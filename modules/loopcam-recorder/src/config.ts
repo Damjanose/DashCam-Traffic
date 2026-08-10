@@ -42,6 +42,10 @@ export const DEFAULT_CONFIG: RecorderConfig = {
   speedUnit: 'kmh',
   impactDetectionEnabled: true,
   autoStopBatteryPercent: 15,
+  screenDimAfterSec: 20,
+  // On by default: the alternative is not "full quality for longer", it is the
+  // OS confiscating the camera at `critical` with the driver none the wiser.
+  thermalAutoDegrade: true,
 };
 
 /**

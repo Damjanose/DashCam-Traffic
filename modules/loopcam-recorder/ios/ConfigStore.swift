@@ -56,6 +56,12 @@ enum ConfigStore {
     if let value = stored.object(forKey: prefix + "autoStopBatteryPercent") as? Int {
       config.autoStopBatteryPercent = value
     }
+    if let value = stored.object(forKey: prefix + "screenDimAfterSec") as? Int {
+      config.screenDimAfterSec = value
+    }
+    if let value = stored.object(forKey: prefix + "thermalAutoDegrade") as? Bool {
+      config.thermalAutoDegrade = value
+    }
     return config
   }
 
@@ -70,5 +76,7 @@ enum ConfigStore {
     stored.set(config.speedUnit, forKey: prefix + "speedUnit")
     stored.set(config.impactDetectionEnabled, forKey: prefix + "impactDetectionEnabled")
     stored.set(config.autoStopBatteryPercent, forKey: prefix + "autoStopBatteryPercent")
+    stored.set(config.screenDimAfterSec, forKey: prefix + "screenDimAfterSec")
+    stored.set(config.thermalAutoDegrade, forKey: prefix + "thermalAutoDegrade")
   }
 }

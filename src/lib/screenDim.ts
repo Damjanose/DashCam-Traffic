@@ -11,7 +11,10 @@
  * `useDrivingDim` owns every side effect.
  */
 
-/** How long without a tap before the screen goes dark. */
+/**
+ * Default delay before the screen goes dark, when the config has not said.
+ * Settings offers 10 s, 20 s, 1 min and never.
+ */
 export const DIM_AFTER_MS = 20_000;
 
 /**
@@ -40,7 +43,17 @@ export const initialDimState = (nowMs: number): DimState => ({
   lastInteractionMs: nowMs,
 });
 
-export function nextDimState(state: DimState, event: DimEvent, nowMs: number): DimState {
+/**
+ * @param dimAfterMs how long without a tap before dimming. Zero or less means
+ *   never — the driver has chosen a permanently lit viewfinder, which is theirs
+ *   to choose even though it is the most expensive setting in the app.
+ */
+export function nextDimState(
+  state: DimState,
+  event: DimEvent,
+  nowMs: number,
+  dimAfterMs: number = DIM_AFTER_MS,
+): DimState {
   switch (event.type) {
     case 'interaction':
     case 'foreground':
@@ -51,7 +64,7 @@ export function nextDimState(state: DimState, event: DimEvent, nowMs: number): D
         ? { dimmed: false, lastInteractionMs: nowMs }
         : state;
     case 'tick': {
-      const dimmed = nowMs - state.lastInteractionMs >= DIM_AFTER_MS;
+      const dimmed = dimAfterMs > 0 && nowMs - state.lastInteractionMs >= dimAfterMs;
       return dimmed === state.dimmed ? state : { ...state, dimmed };
     }
   }
