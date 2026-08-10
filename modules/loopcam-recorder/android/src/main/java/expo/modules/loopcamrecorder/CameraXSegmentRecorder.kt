@@ -75,11 +75,18 @@ class CameraXSegmentRecorder(private val context: Context) : SegmentRecorder {
 
   /**
    * The burned-in clock. The stamp is not shown on any live viewfinder — only
-   * the encoder's copy carries it — so a live session runs two overlays: one on
-   * the encoder ([sessionVideoWatermark], stamped) and one on the screen
-   * ([sessionPreviewWatermark], not). Standby has only the screen. Closed with
-   * the binding it belongs to, because an effect outliving its use cases holds
-   * a GPU surface and a thread for a picture nobody is watching.
+   * the encoder's copy carries it — so a live session runs [sessionVideoWatermark]
+   * on the encoder, stamped, and in `both` mode a second unstamped overlay on
+   * the screen ([sessionPreviewWatermark]) for the front camera's inset.
+   *
+   * Null in the single-camera modes, and that is the point: with no stamp and no
+   * inset there is nothing left for a preview overlay to draw, and one bound
+   * anyway spent a GPU pass per frame clearing a surface and routing the
+   * viewfinder through the effects pipeline to show exactly what it would have
+   * shown without it.
+   *
+   * Closed with the binding it belongs to, because an effect outliving its use
+   * cases holds a GPU surface and a thread for a picture nobody is watching.
    */
   private var sessionVideoWatermark: WatermarkOverlay? = null
   private var sessionPreviewWatermark: WatermarkOverlay? = null
@@ -120,6 +127,16 @@ class CameraXSegmentRecorder(private val context: Context) : SegmentRecorder {
 
     val recorder = Recorder.Builder()
       .setQualitySelector(QualitySelector.fromOrderedList(qualityLadder(config.videoQuality)))
+      // The tier's own budget, which until now was declared on [VideoQuality]
+      // and applied by nobody — the encoder ran at CameraX's default, well
+      // above it. Every extra megabit is paid for twice, once in encoder power
+      // and again in flash writes, and both come back as heat on a windscreen
+      // mount. It is also the figure Settings quotes when it projects what a
+      // buffer will cost on disk, so a projection and a file now agree.
+      //
+      // A target, not a cap: the encoder still spends more on a busy scene and
+      // less on an empty road, which is what a variable-bitrate encoder is for.
+      .setTargetVideoEncodingBitRate(config.videoQuality.bitrateBps)
       .build()
     // Front-facing footage is written mirrored, so the file matches the
     // viewfinder the driver framed it against. `ON_FRONT_ONLY` is the whole
@@ -154,8 +171,17 @@ class CameraXSegmentRecorder(private val context: Context) : SegmentRecorder {
       showSpeed = config.locationTaggingEnabled,
       speedUnit = config.speed,
     )
-    val previewWatermark =
+    // Only `both` mode has anything to put on the screen. The stamp is
+    // deliberately absent from every viewfinder, so in the single-camera modes
+    // this effect cleared a surface and drew *nothing*, thirty times a second,
+    // for the whole drive — while still pulling the preview stream through the
+    // effects pipeline instead of letting it go straight to the display. Null
+    // here binds the preview plain, which is what those modes always wanted.
+    val previewWatermark = if (mode == CameraMode.BOTH) {
       WatermarkOverlay(WatermarkOverlay.PREVIEW_TARGETS, frontFeed, showStamp = false)
+    } else {
+      null
+    }
 
     val latch = CountDownLatch(1)
     var failure: Throwable? = null
@@ -178,7 +204,7 @@ class CameraXSegmentRecorder(private val context: Context) : SegmentRecorder {
           .addUseCase(preview)
           .addUseCase(capture)
           .addEffect(videoWatermark.effect)
-          .addEffect(previewWatermark.effect)
+          .also { builder -> previewWatermark?.let { builder.addEffect(it.effect) } }
           .build()
         val camera = bind(provider, owner, mode, group, frontAnalysis)
         // Whichever preview view is mounted now — or mounts later — gets this
@@ -216,12 +242,12 @@ class CameraXSegmentRecorder(private val context: Context) : SegmentRecorder {
     if (!latch.await(BIND_TIMEOUT_SEC, TimeUnit.SECONDS)) {
       mainExecutor.execute { stopWatchingState() }
       videoWatermark.close()
-      previewWatermark.close()
+      previewWatermark?.close()
       throw IllegalStateException("Timed out waiting for the camera to open")
     }
     failure?.let {
       videoWatermark.close()
-      previewWatermark.close()
+      previewWatermark?.close()
       throw IllegalStateException(it.message ?: "Could not open the camera", it)
     }
 

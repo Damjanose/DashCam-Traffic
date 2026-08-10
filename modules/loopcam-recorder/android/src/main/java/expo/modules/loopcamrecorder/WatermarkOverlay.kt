@@ -103,8 +103,18 @@ internal class WatermarkOverlay(
     style = Paint.Style.STROKE
     color = WatermarkStyle.Pip.BORDER_COLOR
   }
-  /** Reused rather than allocated per frame — this runs 30 times a second. */
+  /**
+   * Reused rather than allocated per frame — this runs 30 times a second.
+   *
+   * [pipClip] was hoisted for this reason from the start; the two rects beside
+   * it were not, and went on allocating sixty short-lived objects a second on
+   * the draw thread for the whole of every `both`-mode drive. Safe without
+   * synchronisation for the same reason the text caches are: CameraX calls the
+   * draw listener on [thread] and nowhere else.
+   */
   private val pipClip = Path()
+  private val pipDst = RectF()
+  private val pipSrc = Rect()
 
   /**
    * Frame timestamps are on a monotonic clock; the watermark is a wall clock.
@@ -215,34 +225,34 @@ internal class WatermarkOverlay(
     val left = right - pipWidth
     val top = inset
     val bottom = top + pipHeight
-    val dst = RectF(left, top, right, bottom)
+    pipDst.set(left, top, right, bottom)
 
     // Centre-crop: the widest (or tallest) centred slice of the source that
     // matches the destination's aspect. Fitting instead would put black bars
     // inside an already-small inset, which reads as a dead feed.
     val sourceAspect = bitmap.width.toFloat() / bitmap.height
     val targetAspect = pipWidth / pipHeight
-    val src = if (sourceAspect > targetAspect) {
+    if (sourceAspect > targetAspect) {
       val cropWidth = bitmap.height * targetAspect
       val x = ((bitmap.width - cropWidth) / 2f).toInt()
-      Rect(x, 0, x + cropWidth.toInt(), bitmap.height)
+      pipSrc.set(x, 0, x + cropWidth.toInt(), bitmap.height)
     } else {
       val cropHeight = bitmap.width / targetAspect
       val y = ((bitmap.height - cropHeight) / 2f).toInt()
-      Rect(0, y, bitmap.width, y + cropHeight.toInt())
+      pipSrc.set(0, y, bitmap.width, y + cropHeight.toInt())
     }
 
     val corner = pipHeight * WatermarkStyle.Pip.CORNER_FRACTION
     pipClip.reset()
-    pipClip.addRoundRect(dst, corner, corner, Path.Direction.CW)
+    pipClip.addRoundRect(pipDst, corner, corner, Path.Direction.CW)
 
     canvas.save()
     canvas.clipPath(pipClip)
-    canvas.drawBitmap(bitmap, src, dst, pipPaint)
+    canvas.drawBitmap(bitmap, pipSrc, pipDst, pipPaint)
     canvas.restore()
 
     pipBorderPaint.strokeWidth = minOf(width, height) * WatermarkStyle.Pip.BORDER_WIDTH_FRACTION
-    canvas.drawRoundRect(dst, corner, corner, pipBorderPaint)
+    canvas.drawRoundRect(pipDst, corner, corner, pipBorderPaint)
   }
 
   private fun drawStamp(canvas: Canvas, frameTimestampNanos: Long, width: Float, height: Float) {
