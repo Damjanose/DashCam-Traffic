@@ -65,6 +65,10 @@ final class AVSegmentRecorder: NSObject, SegmentRecorder {
   /// no error anywhere to notice it by.
   private static let pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
 
+  /// Frames per second the back camera is held to. Thirty is what dashcam
+  /// footage is read at; everything above it is power and disk for nothing.
+  private static let targetFrameRate: CMTimeScale = 30
+
   private let videoOutput = AVCaptureVideoDataOutput()
   /// The front camera in `both` mode. Never written to a file of its own — it
   /// exists to be composited into the back camera's frame.
@@ -320,6 +324,33 @@ final class AVSegmentRecorder: NSObject, SegmentRecorder {
       connection.automaticallyAdjustsVideoMirroring = false
       connection.isVideoMirrored = position == .front
     }
+
+    clampFrameRate(camera)
+  }
+
+  /// 30 fps, explicitly.
+  ///
+  /// A preset alone leaves the frame rate to the chosen format's default, which
+  /// in good light is 60 on a good many devices — double the composites, double
+  /// the encoded frames and double the file, for motion detail no dashcam use
+  /// ever reads. The dual-camera path has always clamped its front stream
+  /// (`applyFormat`); the single-camera path, which is what almost every drive
+  /// actually runs, did not.
+  ///
+  /// Clamped to what the active format will accept, because assigning outside
+  /// the supported range throws — and losing the whole session over a frame
+  /// rate would be a poor trade for the power it saves.
+  private func clampFrameRate(_ device: AVCaptureDevice) {
+    let duration = CMTime(value: 1, timescale: Self.targetFrameRate)
+    guard
+      let range = device.activeFormat.videoSupportedFrameRateRanges.first,
+      duration >= range.minFrameDuration,
+      duration <= range.maxFrameDuration,
+      (try? device.lockForConfiguration()) != nil
+    else { return }
+    defer { device.unlockForConfiguration() }
+    device.activeVideoMinFrameDuration = duration
+    device.activeVideoMaxFrameDuration = duration
   }
 
   /// Both cameras at once.
