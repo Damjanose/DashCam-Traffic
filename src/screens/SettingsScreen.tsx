@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
+  BITRATE_MBPS,
   BUFFER_DURATION_OPTIONS,
   CAMERA_MODE_LABELS,
   CAMERA_MODE_UNAVAILABLE,
@@ -12,6 +13,7 @@ import {
   type CameraMode,
   type LocationStatus,
   type SpeedUnit,
+  type VideoQuality,
 } from '../../modules/loopcam-recorder';
 import { SettingRow, SettingSwitch } from '../components/SettingRow';
 import { useRecorder } from '../hooks/useRecorder';
@@ -49,6 +51,27 @@ const SPEED_UNITS: { value: SpeedUnit; label: string }[] = [
  * that choice. Rounding to tens of MB stops above 100 MB, or half a minute at
  * 360p — genuinely ~3 MB — would round to nothing and read as a broken readout.
  */
+/**
+ * What a tier costs per hour of recording, and how that compares.
+ *
+ * Storage only. Higher tiers also cost more battery — more pixels through the
+ * encoder, more bytes to flash, more heat out of both — but by how much is a
+ * measurement nobody has taken on this app yet
+ * (docs/benchmarks/battery-protocol.md), and a fabricated percentage on a
+ * settings screen is worse than no percentage at all.
+ */
+const tierNote = (quality: VideoQuality) => {
+  const gbPerHour = (BITRATE_MBPS[quality] * 3600) / 8 / 1000;
+  const relative = BITRATE_MBPS[quality] / BITRATE_MBPS['1080p'];
+  const comparison =
+    relative > 1
+      ? ` — about ${Math.round(relative)}× the data of 1080p, and correspondingly more heat.`
+      : relative < 1
+        ? ' — less data and less heat than 1080p.'
+        : '.';
+  return `About ${gbPerHour.toFixed(1)} GB per hour of recording${comparison}`;
+};
+
 const formatBufferSize = (bytes: number) => {
   const mb = bytes / 1_000_000;
   if (mb >= 1000) return `~${(mb / 1000).toFixed(1)} GB`;
@@ -178,6 +201,14 @@ export default function SettingsScreen({ onBack }: { onBack: () => void }) {
             Both cameras are limited to {dualCap} on this phone.
           </Text>
         ) : null}
+        {/* Deliberately a data rate rather than a battery figure. The two are
+            related — the encoder and the flash both cost more per megabit — but
+            only the data rate is something this app actually knows. A "% per
+            hour" here would be a guess wearing a number's clothes, and the one
+            place a user would reasonably trust it. */}
+        <Text style={styles.footnote}>
+          {tierNote(config.quality)}
+        </Text>
 
         <Text style={styles.section}>Loop length</Text>
         <View style={styles.group} accessibilityRole="radiogroup">
