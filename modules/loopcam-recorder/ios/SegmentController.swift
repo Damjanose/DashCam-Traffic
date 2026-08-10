@@ -299,15 +299,26 @@ final class SegmentController {
   /// the alternative at `.serious` is to keep recording at a tier the platform
   /// is already throttling until it takes the camera away entirely.
   ///
-  /// The buffer is deliberately *kept*. Its clips are at the old tier and the
-  /// new ones will not be, so a Save spanning the change merges clips of two
-  /// resolutions — which is better than throwing away footage of an incident
-  /// because the phone got warm. A clip of the wrong resolution is evidence; a
-  /// deleted one is not.
+  /// The buffer cannot survive the change. The merge is
+  /// `AVAssetExportPresetPassthrough` over an `AVMutableComposition` — the
+  /// samples are copied, never re-encoded — so a window holding clips at two
+  /// resolutions produces a file whose later half does not match the track it
+  /// is in. Android has the same constraint by a different route: its
+  /// `MediaMuxer` declares the output track from the *first* clip's format and
+  /// writes everything after it into that.
+  ///
+  /// So the window is merged and saved *before* the rebuild rather than
+  /// dropped. It costs an extra clip in the gallery, tagged `thermal` so it can
+  /// be explained, and the ladder allows at most two of those in a session. The
+  /// alternative was deleting up to ten minutes of footage silently because the
+  /// phone got warm, which for a dashcam is not a trade at all.
   ///
   /// A failed rebuild saves and stops rather than leaving a UI that claims to
   /// be recording into a session that is no longer running.
   private func rebuild(at quality: VideoQuality) {
+    // Before the rebuild, and unconditionally: after it the buffer's clips and
+    // the session disagree about resolution, and nothing downstream checks.
+    flushBufferBeforeRebuild()
     degradedQuality = quality
     recorder.teardown()
     do {
@@ -320,6 +331,45 @@ final class SegmentController {
       fail(.cameraUnavailable, error)
       // Whatever is already in the buffer is worth more than a tidy teardown.
       saveThenStop(trigger: .thermal)
+    }
+  }
+
+  /// Merge whatever the buffer holds into a saved clip, so no merged file ever
+  /// spans two resolutions.
+  ///
+  /// Deliberately not routed through `save`: that cuts the in-flight clip to
+  /// snapshot the window, and this runs at a boundary where the previous clip
+  /// has already landed and the next has not started. There is nothing to cut.
+  ///
+  /// An empty buffer — a degrade landing on the first boundary of a session —
+  /// merges nothing and says nothing.
+  private func flushBufferBeforeRebuild() {
+    let snapshot = buffer.snapshot()
+    guard !snapshot.isEmpty else { return }
+
+    buffer = RingBuffer(capacity: config.maxClips)
+    emitState()
+
+    let destination = storage.savedURL()
+    // The config the *snapshot* was recorded at, captured before the rebuild
+    // changes it — the sidecar and the merge both read resolution from here.
+    let recordedConfig = config.withQuality(activeQuality)
+    mergeQueue.async { [weak self] in
+      guard let self else { return }
+      do {
+        let saved = try self.merger.merge(
+          clips: snapshot, destination: destination, config: recordedConfig, trigger: .thermal
+        )
+        // The merger does not own its inputs — `save` deletes them too. Without
+        // this the temp session keeps every pre-degrade clip until the next
+        // orphan sweep, which on a 10-minute buffer at 1080p is a spare 400 MB.
+        for clip in snapshot {
+          try? FileManager.default.removeItem(at: clip.url)
+        }
+        self.delegate?.segmentControllerDidSave(saved)
+      } catch {
+        self.queue.async { self.fail(.mergeFailed, error) }
+      }
     }
   }
 

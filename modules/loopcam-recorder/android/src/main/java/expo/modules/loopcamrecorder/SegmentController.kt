@@ -375,17 +375,28 @@ class SegmentController(
    * the alternative at `SERIOUS` is to keep recording at a tier the platform is
    * already throttling until it takes the camera away entirely.
    *
-   * The buffer is deliberately *kept*. Its clips are at the old tier and the
-   * new ones will not be, so a Save spanning the change merges clips of two
-   * resolutions — which the merge handles, and which is in any case better than
-   * throwing away footage of an incident because the phone got warm. A clip of
-   * the wrong resolution is evidence; a deleted one is not.
+   * The buffer cannot survive the change. [ClipMerger] is a stream copy: it
+   * takes the *first* clip's track format, declares the output track with it,
+   * and writes every later clip's samples into that track. Clips at two
+   * resolutions in one window would therefore produce a file that is corrupt
+   * from the seam onward — and, being a muxer rather than a decoder, it would
+   * not raise anything while doing it. iOS has the same constraint by a
+   * different route: its export is `AVAssetExportPresetPassthrough`.
+   *
+   * So the window is merged and saved *before* the rebuild rather than dropped.
+   * It costs an extra clip in the gallery, tagged `thermal` so it can be
+   * explained, and the ladder allows at most two of those in a session. The
+   * alternative was deleting up to ten minutes of footage silently because the
+   * phone got warm, which for a dashcam is not a trade at all.
    *
    * A failed rebuild stops the session rather than leaving a UI that claims to
    * be recording into a camera that is no longer bound.
    */
   private fun rebuildAt(quality: VideoQuality) {
     Log.i(TAG, "Thermal step-down: rebuilding at ${quality.jsValue}")
+    // Before the rebuild, and unconditionally: after it the buffer's clips and
+    // the session disagree about resolution, and nothing downstream checks.
+    flushBufferBeforeRebuild()
     degradedQuality = quality
     val degraded = config.copyWithQuality(quality)
 
@@ -400,6 +411,40 @@ class SegmentController(
         // Whatever is already in the buffer is worth more than a tidy teardown.
         saveThenStop(SaveTrigger.THERMAL)
       }
+  }
+
+  /**
+   * Merge whatever the buffer holds into a saved clip, so no merged file ever
+   * spans two resolutions.
+   *
+   * Deliberately not routed through [save]: that cuts the in-flight clip to
+   * snapshot the window, and this runs at a boundary where the previous clip
+   * has already landed and the next has not started. There is nothing to cut,
+   * and asking for one would strand a pending save against a clip that never
+   * arrives.
+   *
+   * An empty buffer — a degrade landing on the first boundary of a session —
+   * merges nothing and says nothing.
+   */
+  private fun flushBufferBeforeRebuild() {
+    val snapshot = buffer.snapshot()
+    if (snapshot.isEmpty()) return
+
+    buffer = RingBuffer(config.maxClips)
+    emitState()
+
+    val destination = storage.savedFile()
+    // The config the *snapshot* was recorded at, captured before the rebuild
+    // changes it — the sidecar and the merge both read resolution from here.
+    val recordedConfig = config.copyWithQuality(activeQuality)
+    mergeExecutor.execute {
+      runCatching { merger.merge(snapshot, destination, recordedConfig, SaveTrigger.THERMAL) }
+        .onSuccess { clip ->
+          snapshot.forEach { it.file.delete() }
+          listener.onSaved(clip)
+        }
+        .onFailure { fail(RecorderErrorCode.MERGE_FAILED, it) }
+    }
   }
 
   /**
