@@ -323,7 +323,15 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
-  footer: { paddingHorizontal: 16, paddingBottom: 24, gap: 12 },
+  /**
+   * The bottom inset carries the shutter and Save clear of the screen edge.
+   *
+   * Raised from 24: on a dash mount the phone sits low and tilted back, so the
+   * bottom of the screen is the hardest part to reach and the easiest to catch
+   * a gesture bar with. The toast rides up with the controls, which is right —
+   * it is a label for them.
+   */
+  footer: { paddingHorizontal: 16, paddingBottom: 44, gap: 12 },
   toast: {
     alignSelf: 'center',
     paddingVertical: 8,
